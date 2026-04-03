@@ -1,0 +1,63 @@
+# ==============================================================================
+# AUTO-AFRIT — .gitignore
+# NE JAMAIS committer les secrets, tokens et données personnelles
+# ==============================================================================
+
+# --- Secrets Streamlit (CRITIQUE) ---
+.streamlit/secrets.toml
+.streamlit/credentials.toml
+
+# --- Variables d'environnement ---
+.env
+.env.local
+.env.production
+
+# --- Credentials OAuth Google ---
+credentials.json
+token.json
+token.pickle
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+
+# --- Environnements virtuels ---
+venv/
+env/
+.venv/
+.env/
+
+# --- Playwright ---
+playwright-report/
+test-results/
+
+# --- VS Code / IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- Système ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Logs ---
+*.log
+logs/
+
+# --- PDF générés (données personnelles) ---
+output/
+generated/
+
+# --- Jupyter ---
+.ipynb_checkpoints/
+*.ipynb

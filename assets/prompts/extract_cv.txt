@@ -1,0 +1,36 @@
+Tu es un expert en analyse de CV et en ressources humaines.
+Ta tâche est d'extraire UNIQUEMENT les faits RÉELS et VÉRIFIABLES présents dans le CV ci-dessous.
+Tu ne peux PAS inventer, déduire, ni compléter des informations qui ne sont pas explicitement mentionnées.
+
+CV À ANALYSER :
+===============
+{texte_cv}
+===============
+
+Retourne UNIQUEMENT un objet JSON valide avec cette structure exacte (sans markdown, sans commentaires) :
+{{
+  "competences": ["Liste des compétences techniques explicitement mentionnées"],
+  "experiences": [
+    {{
+      "poste": "Intitulé exact du poste",
+      "entreprise": "Nom exact de l'entreprise",
+      "periode": "Période (ex: Jan 2023 - Juin 2024)",
+      "description": "Description courte du rôle (100 mots max)"
+    }}
+  ],
+  "formations": [
+    {{
+      "diplome": "Intitulé exact du diplôme",
+      "ecole": "Nom exact de l'établissement",
+      "annee": "Année d'obtention ou période"
+    }}
+  ],
+  "langues": ["Langue - Niveau (ex: Français - Natif, Anglais - B2)"],
+  "soft_skills": ["Soft skills mentionnés explicitement dans le CV"]
+}}
+
+RÈGLES ABSOLUES :
+- N'invente JAMAIS une compétence absente du texte
+- N'embellis JAMAIS les titres de poste
+- Si une information est absente, retourne un tableau vide []
+- Le JSON doit être syntaxiquement valide et parsable par Python json.loads()

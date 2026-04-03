@@ -1,0 +1,35 @@
+# ==============================================================================
+# AUTO-AFRIT — Dépendances du projet
+# BTS SIO SLAM — Orléans, France — 2026
+# ==============================================================================
+
+# --- Interface utilisateur ---
+streamlit>=1.35.0
+
+# --- Scraping furtif ---
+playwright>=1.44.0
+# rebrowser-patches : installer manuellement via → pip install git+https://github.com/rebrowser/rebrowser-patches.git
+# (non disponible sur PyPI standard)
+
+# --- Requêtes HTTP statiques (fallback scraping) ---
+httpx>=0.27.0
+trafilatura>=1.9.0           # Extraction de texte propre depuis HTML brut
+
+# --- Intelligence Artificielle (Google Gemini) ---
+google-generativeai>=0.7.0
+
+# --- Authentification & APIs Google ---
+google-auth>=2.29.0
+google-auth-oauthlib>=1.2.0
+google-auth-httplib2>=0.2.0
+google-api-python-client>=2.128.0
+
+# --- Génération de documents PDF ---
+fpdf2>=2.7.9
+pypdf>=4.0.0                 # Extraction de texte depuis les PDF CV uploadés
+
+# --- Utilitaires ---
+python-dotenv>=1.0.1         # Chargement des variables d'environnement (.env)
+pydantic>=2.7.0              # Validation des données structurées (schémas JSON)
+tenacity>=8.3.0              # Retry automatique sur les appels réseau / IA
+loguru>=0.7.2                # Logging structuré et coloré
