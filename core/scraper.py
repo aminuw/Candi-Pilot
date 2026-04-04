@@ -493,19 +493,14 @@ class GhostScraper:
 def scraper_sync(url: str) -> str:
     """
     Wrapper synchrone pour appeler le scraper asynchrone depuis Streamlit.
-    Crée une boucle d'événements si nécessaire.
+    Utilise ThreadPoolExecutor pour éviter les erreurs d'event loop Streamlit.
     """
     scraper = GhostScraper()
     try:
-        boucle = asyncio.get_event_loop()
-        if boucle.is_running():
-            # Dans Streamlit, la boucle est déjà active — utiliser asyncio.ensure_future
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor() as executor:
-                future = executor.submit(asyncio.run, scraper.scraper_offre(url))
-                return future.result(timeout=60)
-        else:
-            return boucle.run_until_complete(scraper.scraper_offre(url))
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future = executor.submit(asyncio.run, scraper.scraper_offre(url))
+            return future.result(timeout=60)
     except Exception as e:
         logger.error(f"Erreur scraper_sync : {e}")
         return ""

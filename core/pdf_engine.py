@@ -68,10 +68,28 @@ class PDFBase(FPDF):
         self.set_y(-15)
         self.set_font(POLICE_PRINCIPALE, "I", 8)
         self.set_text_color(*COULEUR_SECONDAIRE)
-        self.cell(0, 5, f"Généré par auto-afrit — {datetime.now().strftime('%d/%m/%Y')}", align="C")
+        self.cell(0, 5, f"Généré par auto-afrit - {datetime.now().strftime('%d/%m/%Y')}", align="C")
         self.set_y(-10)
         self.cell(0, 5, f"Page {self.page_no()}", align="C")
 
+
+# ==============================================================================
+# Utilitaire de nettoyage de texte (anti-crash FPDF)
+# ==============================================================================
+def sanitize_text(text: str) -> str:
+    """Remplace les caractères Unicode non supportés par la police standard (Helvetica/Windows-1252)."""
+    if not text:
+        return ""
+    replacements = {
+        "•": "-", "▸": "-", "✉": "Email:", "📞": "Tel:", "🔗": "Web:",
+        "’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-",
+        "…": "...", "€": "EUR", "œ": "oe", "Œ": "OE", "✓": "v", "✔": "v"
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    # Encode with 'ignore' or just leave the '?' from standard encode without replacing ALL user '?' 
+    # Actually, the simplest is to encode with 'ignore' to just strip unsupported characters.
+    return text.encode('windows-1252', 'ignore').decode('windows-1252')
 
 # ==============================================================================
 # Génération de la Lettre de Motivation
@@ -86,6 +104,13 @@ def generer_lettre_pdf(
     nom_entreprise: str,
     ville: str = "Orléans",
 ) -> bytes:
+    contenu_lettre = sanitize_text(contenu_lettre)
+    nom_candidat = sanitize_text(nom_candidat)
+    email_candidat = sanitize_text(email_candidat)
+    telephone = sanitize_text(telephone)
+    nom_poste = sanitize_text(nom_poste)
+    nom_entreprise = sanitize_text(nom_entreprise)
+    ville = sanitize_text(ville)
     """
     Génère un PDF de lettre de motivation professionnel.
 
@@ -122,7 +147,7 @@ def generer_lettre_pdf(
 
         pdf.set_font(POLICE_PRINCIPALE, "", TAILLE_PETIT)
         pdf.set_text_color(200, 220, 255)
-        coordonnees = f"{email_candidat}  •  {telephone}"
+        coordonnees = f"{email_candidat}  -  {telephone}"
         pdf.cell(0, 6, coordonnees, align="C")
 
         # --- Informations de date et lieu -------------------------------------
@@ -232,6 +257,24 @@ def generer_cv_pdf(
     Returns:
         bytes: Contenu du PDF CV en mémoire
     """
+    nom_candidat = sanitize_text(nom_candidat)
+    email = sanitize_text(email)
+    telephone = sanitize_text(telephone)
+    linkedin_url = sanitize_text(linkedin_url)
+    titre_poste_vise = sanitize_text(titre_poste_vise)
+    texte_adapte = sanitize_text(texte_adapte)
+    
+    # Nettoyage profond du dictionnaire
+    for key in ["competences", "langues"]:
+        if key in donnees_cv:
+            donnees_cv[key] = [sanitize_text(val) for val in donnees_cv[key]]
+    for key in ["experiences", "formations"]:
+        if key in donnees_cv:
+            for item in donnees_cv[key]:
+                for k, v in item.items():
+                    if isinstance(v, str):
+                        item[k] = sanitize_text(v)
+
     if not FPDF_DISPONIBLE:
         return b""
 
@@ -291,21 +334,21 @@ def generer_cv_pdf(
 
         # Contact
         section_gauche("Contact")
-        item_gauche(f"✉  {email}")
-        item_gauche(f"📞  {telephone}")
+        item_gauche(f"Email : {email}")
+        item_gauche(f"Tel : {telephone}")
         if linkedin_url:
-            item_gauche(f"🔗  {linkedin_url}")
+            item_gauche(f"Web : {linkedin_url}")
 
         # Compétences
         section_gauche("Compétences")
         for comp in donnees_cv.get("competences", [])[:12]:
-            item_gauche(f"▸  {comp}")
+            item_gauche(f"-  {comp}")
 
         # Langues
         if donnees_cv.get("langues"):
             section_gauche("Langues")
             for langue in donnees_cv["langues"]:
-                item_gauche(f"▸  {langue}")
+                item_gauche(f"-  {langue}")
 
         # --- Colonne droite (contenu principal) -------------------------------
         pos_droite_x = 70
