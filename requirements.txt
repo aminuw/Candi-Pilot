@@ -15,8 +15,9 @@ playwright>=1.44.0
 httpx>=0.27.0
 trafilatura>=1.9.0           # Extraction de texte propre depuis HTML brut
 
-# --- Intelligence Artificielle (Google Gemini) ---
-google-generativeai>=0.7.0
+# --- Intelligence Artificielle ---
+groq>=1.1.0                   # Provider principal : llama-3.3-70b (14 400 req/jour gratuit)
+google-genai>=1.0.0           # Fallback Gemini : gemini-2.0-flash-lite (API v1)
 
 # --- Authentification & APIs Google ---
 google-auth>=2.29.0

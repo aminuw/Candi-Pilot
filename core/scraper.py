@@ -155,6 +155,8 @@ class GhostScraper:
             return await self._rechercher_linkedin(mots_cles, localisation)
         elif source == "indeed":
             return await self._rechercher_indeed(mots_cles, localisation)
+        elif source == "adzuna":
+            return await self._rechercher_adzuna(mots_cles, localisation)
         else:
             logger.error(f"Source inconnue : {source}")
             return []
@@ -402,21 +404,85 @@ class GhostScraper:
         self, mots_cles: str, localisation: str
     ) -> list[dict]:
         """
-        Recherche d'offres Indeed via Playwright + rebrowser-patches.
-        Indeed utilise DataDome — délais humains critiques.
+        Indeed utilise DataDome (anti-bot fort) et a supprimé son flux RSS public.
+        Cette méthode retourne une liste vide avec un message d'avertissement.
+        Recommandation : utiliser Adzuna ou France Travail à la place.
         """
-        url_recherche = (
-            f"https://fr.indeed.com/jobs?"
-            f"q={mots_cles.replace(' ', '+')}"
-            f"&l={localisation.replace(' ', '+')}"
-            f"&fromage=1"  # Offres du dernier jour
+        logger.warning(
+            "Indeed : scraping bloqué (DataDome) et RSS supprimé. "
+            "Utilisez Adzuna ou France Travail à la place."
         )
+        return []
+
+    # --------------------------------------------------------------------------
+    # Recherche Adzuna — API gratuite pour emplois en France
+    # --------------------------------------------------------------------------
+
+    async def _rechercher_adzuna(
+        self, mots_cles: str, localisation: str,
+        app_id: str = "", app_key: str = ""
+    ) -> list[dict]:
+        """
+        Recherche via l'API Adzuna (gratuit, 250 req/mois sans CB).
+        
+        Inscription : https://developer.adzuna.com/
+        Documentation : https://api.adzuna.com/v1/doc
+        
+        Args:
+            mots_cles:   Termes de recherche
+            localisation: Ville ou région
+            app_id:      Adzuna App ID (depuis secrets.toml)
+            app_key:     Adzuna App Key (depuis secrets.toml)
+        """
+        import streamlit as st
+
+        # Récupération des clés depuis les secrets Streamlit
+        _app_id  = app_id  or st.secrets.get("ADZUNA_APP_ID", "")
+        _app_key = app_key or st.secrets.get("ADZUNA_APP_KEY", "")
+
+        if not _app_id or not _app_key:
+            logger.warning(
+                "Adzuna : clés API manquantes (ADZUNA_APP_ID / ADZUNA_APP_KEY). "
+                "Inscrivez-vous gratuitement sur developer.adzuna.com"
+            )
+            return []
+
+        url_api = "https://api.adzuna.com/v1/api/jobs/fr/search/1"
+        params = {
+            "app_id":          _app_id,
+            "app_key":         _app_key,
+            "what":            mots_cles,
+            "where":           localisation,
+            "results_per_page": 10,
+            "content-type":    "application/json",
+            "sort_by":         "date",
+        }
 
         try:
-            texte_page = await self.scraper_offre(url_recherche)
-            return [{"texte_brut": texte_page, "source": "Indeed", "url": url_recherche}]
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                reponse = await client.get(url_api, params=params)
+                reponse.raise_for_status()
+                data = reponse.json()
+
+            offres = []
+            for job in data.get("results", []):
+                offres.append({
+                    "titre":             job.get("title", ""),
+                    "entreprise":        job.get("company", {}).get("display_name", "Non précisé"),
+                    "localisation":      job.get("location", {}).get("display_name", localisation),
+                    "description_courte": job.get("description", "")[:400],
+                    "url":               job.get("redirect_url", ""),
+                    "source":            "Adzuna",
+                })
+
+            logger.success(f"Adzuna : {len(offres)} offres trouvées")
+            return offres
+
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Adzuna API HTTP {e.response.status_code} : {e}")
+            return []
         except Exception as e:
-            logger.error(f"Erreur Indeed : {e}")
+            logger.error(f"Adzuna API échoué : {e}")
             return []
 
 

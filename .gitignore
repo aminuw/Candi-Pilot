@@ -3,7 +3,7 @@
 # NE JAMAIS committer les secrets, tokens et données personnelles
 # ==============================================================================
 
-# --- Secrets Streamlit (CRITIQUE) ---
+# --- Secrets Streamlit (CRITIQUE — clés API) ---
 .streamlit/secrets.toml
 .streamlit/credentials.toml
 
@@ -12,10 +12,19 @@
 .env.local
 .env.production
 
-# --- Credentials OAuth Google ---
+# --- Credentials OAuth Google (CRITIQUE) ---
 credentials.json
 token.json
 token.pickle
+token_backup.json
+
+# --- Données locales persistantes (historique offres) ---
+data/
+
+# --- Scripts de fix temporaires ---
+fix_encoding.py
+fix_width.py
+audit_result.txt
 
 # --- Python ---
 __pycache__/

@@ -43,7 +43,9 @@ class DonneesCV:
     experiences: list[dict[str, str]] = field(default_factory=list)
     formations: list[dict[str, str]] = field(default_factory=list)
     langues: list[str] = field(default_factory=list)
-    resume_brut: str = ""     # Texte brut du PDF pour le cache de hash
+    resume_brut: str = ""         # Texte brut du PDF pour le cache de hash
+    fichier_bytes: bytes = b""    # Bytes du PDF original — utilisé pour PJ Gmail
+    nom_fichier: str = "CV.pdf"   # Nom du fichier PDF uploadé
 
 
 # ------------------------------------------------------------------------------

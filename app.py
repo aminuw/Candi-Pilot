@@ -19,8 +19,12 @@ from loguru import logger
 
 # Modules internes auto-afrit
 from core.session_manager import SessionManager, OffreEmploi
-from core.brain import GeminiBrain, calculate_match
+from core.brain import GeminiBrain, calculate_match, extraire_cv_cache, FactListCV, Provider
 from core.scraper import rechercher_sync, scraper_sync
+from core.storage import (
+    filtrer_nouvelles_offres, marquer_toutes_vues,
+    marquer_offre_vue, reinitialiser_historique, statistiques
+)
 from core.google_api import GoogleService
 from core.pdf_engine import (
     generer_lettre_pdf,
@@ -253,34 +257,45 @@ st.markdown("""
         border-color: rgba(34,197,94,0.4) !important;
     }
 
-    /* === SEPARATEUR === */
-    hr { border-color: var(--border) !important; margin: 1.2rem 0 !important; }
-
-    /* === EXPANDER === */
-    [data-testid="stExpander"] {
-        background: var(--bg-card) !important;
-        border: 1px solid var(--border) !important;
-        border-radius: var(--radius) !important;
+    /* === SOURCE BADGES === */
+    .badge-source {
+        display: inline-block; padding: 0.18rem 0.55rem;
+        border-radius: 20px; font-size: 0.72rem; font-weight: 600;
+        letter-spacing: 0.03em; margin-left: 0.4rem;
     }
-    [data-testid="stExpander"] summary { color: var(--text-sub) !important; }
-
-    /* === DATAFRAME === */
-    [data-testid="stDataFrame"] {
-        background: var(--bg-card) !important;
-        border-radius: var(--radius) !important;
-        border: 1px solid var(--border) !important;
+    .badge-ft    { background: rgba(34,197,94,0.15);  color: #86EFAC; border: 1px solid rgba(34,197,94,0.35); }
+    .badge-adzuna{ background: rgba(59,130,246,0.15); color: #93C5FD; border: 1px solid rgba(59,130,246,0.35); }
+    .badge-li    { background: rgba(245,158,11,0.15); color: #FCD34D; border: 1px solid rgba(245,158,11,0.35); }
+    .badge-url   { background: rgba(139,92,246,0.15); color: #C4B5FD; border: 1px solid rgba(139,92,246,0.35); }
+    .badge-new   { background: rgba(34,197,94,0.2);   color: #4ADE80; border: 1px solid rgba(34,197,94,0.5);
+                   animation: pulse-new 2s infinite; }
+    @keyframes pulse-new {
+        0%, 100% { opacity: 1; }
+        50%       { opacity: 0.65; }
     }
 
-    /* === LINK BUTTON === */
-    a[data-testid="stLinkButton"] button {
-        background: var(--bg-card) !important;
-        border: 1px solid var(--border) !important;
-        color: var(--text-sub) !important;
-        box-shadow: none !important;
+    /* === DEDUP BANNER === */
+    .dedup-banner {
+        background: rgba(245,158,11,0.08);
+        border: 1px solid rgba(245,158,11,0.25);
+        border-radius: 10px; padding: 0.7rem 1.1rem;
+        display: flex; align-items: center; gap: 0.7rem;
+        font-size: 0.88rem; color: #FCD34D; margin: 0.5rem 0 1rem;
     }
-    a[data-testid="stLinkButton"] button:hover {
-        border-color: var(--primary) !important; color: var(--primary) !important;
-        transform: translateY(-1px) !important;
+
+    /* === CARD ENHANCED === */
+    .afrit-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.1rem 1.4rem;
+        margin: 0.6rem 0;
+        transition: border-color 0.2s, background 0.2s, transform 0.15s, box-shadow 0.2s;
+    }
+    .afrit-card:hover {
+        border-color: var(--primary); background: var(--bg-hover);
+        transform: translateY(-1px);
+        box-shadow: 0 6px 20px rgba(0,0,0,0.25);
     }
 </style>
 """, unsafe_allow_html=True)
@@ -304,22 +319,40 @@ with st.sidebar:
     """, unsafe_allow_html=True)
     st.divider()
 
-    # --- Section : Clé API Gemini ---
-    st.markdown("### 🔑 Configuration IA")
+    # --- Section : Clé API Groq (Provider principal) ---
+    st.markdown("### ⚡ Provider Principal — Groq")
+    groq_key = st.text_input(
+        "Clé API Groq",
+        type="password",
+        value=st.secrets.get("GROQ_API_KEY", ""),
+        placeholder="gsk_...",
+        help="14 400 req/jour gratuit — console.groq.com",
+        key="input_groq_key",
+    )
+    if groq_key:
+        st.success("✓ Groq configuré — 14 400 req/jour", icon="⚡")
+    else:
+        st.caption("🔗 [Obtenir une clé Groq gratuite](https://console.groq.com) \u2014 llama-3.3-70b")
+
+    st.divider()
+
+    # --- Section : Clé API Gemini (Fallback) ---
+    st.markdown("### 🔑 Fallback — Google Gemini")
     gemini_key = st.text_input(
         "Clé API Google Gemini",
         type="password",
         value=st.secrets.get("GEMINI_API_KEY", ""),
         placeholder="AIza...",
-        help="Obtenez votre clé gratuite sur https://aistudio.google.com",
+        help="Fallback si Groq indisponible — aistudio.google.com",
         key="input_gemini_key",
     )
 
-    # Indicateur de statut de la clé
-    if gemini_key:
-        st.success("✓ Clé API configurée", icon="✅")
+    # Indicateur de statut global IA
+    if groq_key or gemini_key:
+        provider_label = "⚡ Groq" if groq_key else "🔑 Gemini"
+        st.success(f"✓ IA configurée — Provider : {provider_label}", icon="🧠")
     else:
-        st.warning("Clé API requise pour l'analyse IA", icon="⚠️")
+        st.error("⚠️ Configurez au moins une clé API (Groq ou Gemini)", icon="🔑")
 
     st.divider()
 
@@ -337,39 +370,86 @@ with st.sidebar:
         cv_bytes = fichier_cv.read()
         SessionManager.set_cv_pdf_bytes(cv_bytes)
 
-        # Extraction du texte si pas encore fait
+        # Extraction texte + analyse IA si pas encore fait pour ce fichier
+        # On utilise le nom de fichier comme clé de détection de changement
+        cle_fichier = f"{fichier_cv.name}_{len(cv_bytes)}"
+        if st.session_state.get("_cv_cle") != cle_fichier:
+            # Nouveau fichier uploadé — on réinitialise
+            SessionManager.set_cv_donnees(None)
+            st.session_state["_cv_cle"] = cle_fichier
+
         if SessionManager.get_cv_donnees() is None:
-            with st.spinner("Lecture du CV en cours..."):
+            with st.spinner("📖 Lecture du CV..."):
                 texte_cv = extraire_texte_pdf(cv_bytes)
-                if texte_cv and gemini_key:
+
+            # Vérification : PDF avec couche texte ?
+            if not texte_cv or len(texte_cv.strip()) < 50:
+                st.error(
+                    "**PDF non lisible** — Votre PDF semble être un scan image "
+                    "sans couche texte.\n\n"
+                    "✅ **Solution :** Exportez votre CV depuis Word, LibreOffice, "
+                    "Canva (export PDF) ou Google Docs. "
+                    "Le PDF doit contenir du texte sélectionnable.",
+                    icon="📄",
+                )
+            elif not gemini_key:
+                st.info(
+                    "✅ CV lu — Entrez votre clé Gemini ci-dessus pour analyser le profil.",
+                    icon="🔑",
+                )
+                # Sauvegarde du texte brut même sans clé (pour plus tard)
+                from core.session_manager import DonneesCV
+                SessionManager.set_cv_donnees(DonneesCV(
+                    resume_brut=texte_cv,
+                    fichier_bytes=cv_bytes,
+                    nom_fichier=fichier_cv.name,
+                ))
+            else:
+                # Extraction des faits via Groq / Gemini (pipeline Étape 1)
+                with st.spinner("🧠 Analyse IA du CV en cours..."):
                     try:
-                        # Extraction des faits via Gemini (Étape 1 du pipeline)
-                        cerveau = GeminiBrain(api_key=gemini_key)
-                        donnees_cv = cerveau.extraire_cv(texte_cv)
+                        # Utilisation de la fonction cachée (Groq en priorité)
+                        fact_dict = extraire_cv_cache(texte_cv, groq_key, gemini_key)
                         from core.session_manager import DonneesCV
                         donnees_session = DonneesCV(
-                            competences=donnees_cv.competences,
-                            experiences=[dict(e) for e in donnees_cv.experiences],
-                            formations=[dict(f) for f in donnees_cv.formations],
-                            langues=donnees_cv.langues,
+                            competences=fact_dict.get("competences", []),
+                            experiences=fact_dict.get("experiences", []),
+                            formations=fact_dict.get("formations", []),
+                            langues=fact_dict.get("langues", []),
                             resume_brut=texte_cv,
+                            fichier_bytes=cv_bytes,     # PDF original pour PJ Gmail
+                            nom_fichier=fichier_cv.name,
                         )
                         SessionManager.set_cv_donnees(donnees_session)
-                        logger.success("CV analysé et faits extraits.")
+                        logger.success("CV analysé — faits extraits avec succès.")
+                    except ValueError as e:
+                        # Erreur attendue (PDF scanné, texte trop court, etc.)
+                        st.error(f"❌ {e}", icon="📄")
                     except Exception as e:
-                        st.error(f"Erreur extraction CV : {e}")
-                elif not gemini_key:
-                    st.info("Configurez votre clé Gemini pour analyser le CV.")
+                        msg = str(e)
+                        if "404" in msg or "not found" in msg.lower():
+                            st.error(
+                                "**Erreur modèle Gemini** — Le modèle demandé n'est pas disponible.\n\n"
+                                "Cela peut arriver si un ancien cache Streamlit est corrompu. "
+                                "**Cliquez sur '🗑️ Réinitialiser la session'** dans la sidebar "
+                                "puis réessayez.",
+                                icon="🤖",
+                            )
+                        else:
+                            st.error(f"Erreur Gemini : {msg}", icon="❌")
 
-        # Affichage des données extraites
+        # Affichage du résumé des données extraites
         cv_data = SessionManager.get_cv_donnees()
-        if cv_data:
-            st.success(f"✓ CV analysé — {len(cv_data.competences)} compétences détectées", icon="📊")
+        if cv_data and cv_data.competences:
+            n = len(cv_data.competences)
+            st.success(f"✓ CV analysé — {n} compétence{'s' if n > 1 else ''} détectée{'s' if n > 1 else ''}", icon="📊")
             with st.expander("Voir les compétences extraites"):
-                for comp in cv_data.competences[:8]:
+                for comp in cv_data.competences[:10]:
                     st.markdown(f"• {comp}")
-                if len(cv_data.competences) > 8:
-                    st.caption(f"+ {len(cv_data.competences) - 8} autres...")
+                if n > 10:
+                    st.caption(f"+ {n - 10} autres...")
+        elif cv_data and cv_data.resume_brut:
+            st.info("CV lu — analyse en attente de la clé Gemini.", icon="📄")
 
     st.divider()
 
@@ -390,7 +470,7 @@ with st.sidebar:
         key="sheets_id",
     )
 
-    btn_auth_google = st.button("🔐 Connecter Google", use_container_width=True, key="btn_google_auth")
+    btn_auth_google = st.button("🔐 Connecter Google", width='stretch', key="btn_google_auth")
     if btn_auth_google:
         with st.spinner("Authentification Google..."):
             service = GoogleService()
@@ -407,7 +487,7 @@ with st.sidebar:
     st.divider()
 
     # Bouton reset
-    if st.button("🗑️ Réinitialiser la session", use_container_width=True, key="btn_reset"):
+    if st.button("🗑️ Réinitialiser la session", width='stretch', key="btn_reset"):
         SessionManager.reset_complet()
         st.rerun()
 
@@ -485,18 +565,19 @@ with tab_scan:
         with col_s3:
             source = st.selectbox(
                 "Source",
-                ["france_travail", "linkedin", "indeed"],
+                ["france_travail", "adzuna", "linkedin"],
                 format_func=lambda x: {
                     "france_travail": "🇫🇷 France Travail",
-                    "linkedin": "💼 LinkedIn",
-                    "indeed": "🔵 Indeed",
+                    "adzuna":         "🔍 Adzuna",
+                    "linkedin":       "💼 LinkedIn",
                 }[x],
+                help="France Travail = API officielle \u2705 | Adzuna = clé gratuite requis | LinkedIn = Playwright requis",
                 key="source_scan",
             )
 
         btn_scan = st.button(
             "🚀 Lancer la recherche",
-            use_container_width=True,
+            width='stretch',
             type="primary",
             key="btn_scan_keywords",
             disabled=not mots_cles,
@@ -507,11 +588,16 @@ with tab_scan:
             try:
                 avec_barre.progress(20, text=f"Connexion à {source}...")
                 resultats = rechercher_sync(mots_cles, localisation, source)
+                avec_barre.progress(70, text="Déduplication des offres...")
+
+                # --- Déduplication : filtrage des offres déjà vues ---
+                resultats_filtres, nb_masquees = filtrer_nouvelles_offres(resultats)
+
                 avec_barre.progress(80, text="Traitement des résultats...")
 
-                if resultats:
+                if resultats_filtres:
                     nouvelles_offres = []
-                    for r in resultats:
+                    for r in resultats_filtres:
                         offre = OffreEmploi(
                             titre=r.get("titre", "Offre sans titre"),
                             entreprise=r.get("entreprise", "Entreprise inconnue"),
@@ -523,7 +609,21 @@ with tab_scan:
                         nouvelles_offres.append(offre)
                     SessionManager.set_offres(nouvelles_offres)
                     avec_barre.progress(100, text="Terminé !")
-                    st.success(f"✅ {len(nouvelles_offres)} offres trouvées !", icon="🎯")
+
+                    # Banner de déduplication si des offres ont été masquées
+                    msg_succes = f"✅ {len(nouvelles_offres)} nouvelle(s) offre(s) trouvée(s)"
+                    if nb_masquees > 0:
+                        msg_succes += f" — {nb_masquees} déjà vue(s) masquée(s)"
+                    st.success(msg_succes, icon="🎯")
+
+                elif resultats and nb_masquees > 0:
+                    # Toutes les offres étaient déjà vues
+                    avec_barre.empty()
+                    st.info(
+                        f"🔄 Les {nb_masquees} offres trouvées ont déjà été vues. "
+                        "Essayez d'autres mots-clés ou réinitialisez l'historique.",
+                        icon="👁️"
+                    )
                 else:
                     avec_barre.empty()
                     st.warning("Aucune offre trouvée. Essayez d'autres mots-clés.", icon="🔍")
@@ -540,7 +640,7 @@ with tab_scan:
 
         btn_scan_url = st.button(
             "📥 Extraire l'offre",
-            use_container_width=True,
+            width='stretch',
             type="primary",
             key="btn_scan_url",
             disabled=not url_offre,
@@ -572,58 +672,116 @@ with tab_scan:
     offres_actuelles = SessionManager.get_offres()
     if offres_actuelles:
         st.divider()
-        st.markdown(f"### 📋 {len(offres_actuelles)} offre(s) dans votre pipeline")
+
+        # Statistiques historique + actions
+        stats = statistiques()
+        col_h1, col_h2, col_h3 = st.columns([3, 2, 2])
+        with col_h1:
+            st.markdown(f"### 📋 {len(offres_actuelles)} offre(s) dans votre pipeline")
+        with col_h2:
+            if st.button(
+                "👁️ Tout marquer comme vu",
+                key="btn_marquer_vues",
+                width='stretch',
+            ):
+                marquer_toutes_vues([{"url": o.url} for o in offres_actuelles])
+                st.success(f"✅ {len(offres_actuelles)} offres ajoutées à l'historique")
+        with col_h3:
+            if stats["count"] > 0:
+                if st.button(
+                    f"🗑️ Réinit. historique ({stats['count']})",
+                    key="btn_reset_historique",
+                    width='stretch',
+                ):
+                    reinitialiser_historique()
+                    st.success("✅ Historique réinitialisé — toutes les offres seront à nouveau visibles")
+                    st.rerun()
 
         for idx, offre in enumerate(offres_actuelles):
             # Couleur du badge de score
             score_class = "score-high" if (offre.score or 0) >= 70 \
                 else "score-medium" if (offre.score or 0) >= 40 else "score-low"
 
+            # Badge coloré par source
+            source_badges = {
+                "France Travail": ("badge-ft",    "🇫🇷 France Travail"),
+                "Adzuna":         ("badge-adzuna", "🔍 Adzuna"),
+                "LinkedIn":       ("badge-li",     "💼 LinkedIn"),
+                "URL directe":    ("badge-url",    "🔗 URL"),
+            }
+            src_cls, src_label = source_badges.get(offre.source, ("badge-url", offre.source))
+
             with st.container():
-                # Sanitisation du texte pour éviter l'injection HTML dans les cards
-                titre_safe = _html.escape(offre.titre)
+                titre_safe    = _html.escape(offre.titre)
                 entreprise_safe = _html.escape(offre.entreprise)
-                loc_safe = _html.escape(offre.localisation)
-                src_safe = _html.escape(offre.source)
-                desc_brute = offre.description.replace('<', ' ').replace('>', ' ')
-                desc_safe = desc_brute[:200] + ('...' if len(desc_brute) > 200 else '')
+                loc_safe      = _html.escape(offre.localisation)
+                desc_brute    = offre.description.replace('<', ' ').replace('>', ' ')
+                desc_safe     = desc_brute[:220] + ('...' if len(desc_brute) > 220 else '')
 
                 score_html = (
                     f'<div class="score-badge {score_class}">{offre.score}</div>'
                     if offre.score is not None
                     else '<span style="color:#64748B; font-size:0.82rem; background:#1a2744; padding:0.3rem 0.7rem; border-radius:6px;">Non analysé</span>'
                 )
+                statut_icons = {"nouveau": "🔵", "analysé": "🟡", "candidaté": "🟢", "archivé": "⚫"}
+                statut_icon = statut_icons.get(offre.statut, "⚪")
+
                 st.markdown(f"""
                 <div class="afrit-card">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem;">
                         <div style="flex:1; min-width:0;">
-                            <div style="font-size:1rem; font-weight:600; color:#F1F5F9; margin-bottom:0.2rem;">{titre_safe}</div>
+                            <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.35rem;">
+                                <span style="font-size:1rem; font-weight:600; color:#F1F5F9;">{titre_safe}</span>
+                                <span class="badge-source {src_cls}">{src_label}</span>
+                                <span style="color:#64748B; font-size:0.75rem;">{statut_icon} {offre.statut.capitalize()}</span>
+                            </div>
                             <div>
                                 <span style="color:#3B82F6; font-weight:500;">{entreprise_safe}</span>
-                                <span style="color:#64748B; font-size:0.82rem;"> &bull; {loc_safe} &bull; {src_safe}</span>
+                                <span style="color:#64748B; font-size:0.82rem;"> &bull; {loc_safe}</span>
                             </div>
-                            <div style="color:#94A3B8; font-size:0.85rem; margin-top:0.5rem; line-height:1.5;">{desc_safe}</div>
+                            <div style="color:#94A3B8; font-size:0.85rem; margin-top:0.5rem; line-height:1.6;">{desc_safe}</div>
                         </div>
-                        <div style="flex-shrink:0;">{score_html}</div>
+                        <div style="flex-shrink:0; text-align:center;">{score_html}</div>
                     </div>
                 </div>
                 """, unsafe_allow_html=True)
 
-                col_a, col_b, col_c = st.columns([2, 2, 1])
+                col_a, col_b, col_c, col_d = st.columns([2, 2, 1, 1])
                 with col_a:
                     if st.button(
-                        f"🧠 Analyser cette offre",
+                        "🧠 Analyser",
                         key=f"btn_analyser_{idx}",
-                        use_container_width=True,
+                        width='stretch',
                     ):
                         SessionManager.set_offre_active(offre)
-                        st.success(f"Offre sélectionnée → allez dans l'onglet **🧠 Analyse IA**")
+                        st.success("Offre sélectionnée → allez dans l'onglet **🧠 Analyse IA**")
                 with col_b:
                     if offre.url:
-                        st.link_button("🔗 Voir l'offre originale", offre.url, use_container_width=True)
+                        st.link_button("🔗 Voir l'offre", offre.url, width='stretch')
                 with col_c:
-                    statut_color = {"nouveau": "🔵", "analysé": "🟡", "candidaté": "🟢", "archivé": "⚫"}
-                    st.caption(f"{statut_color.get(offre.statut, '⚪')} {offre.statut.capitalize()}")
+                    if st.button(
+                        "👁️ Vue",
+                        key=f"btn_vue_{idx}",
+                        width='stretch',
+                        help="Marquer comme déjà vue (sera masquée aux prochaines recherches)"
+                    ):
+                        marquer_offre_vue(offre.url)
+                        # Retrait de la liste courante
+                        offres_mises_a_jour = [o for i, o in enumerate(offres_actuelles) if i != idx]
+                        SessionManager.set_offres(offres_mises_a_jour)
+                        st.rerun()
+                with col_d:
+                    if st.button(
+                        "🗑️",
+                        key=f"btn_suppr_{idx}",
+                        width='stretch',
+                        help="Retirer du pipeline (sans marquer comme vue)"
+                    ):
+                        offres_mises_a_jour = [o for i, o in enumerate(offres_actuelles) if i != idx]
+                        SessionManager.set_offres(offres_mises_a_jour)
+                        st.rerun()
+
+
 
 
 # ==============================================================================
@@ -660,7 +818,7 @@ with tab_analyse:
             btn_analyser = st.button(
                 "🚀 Lancer l'analyse IA",
                 type="primary",
-                use_container_width=True,
+                width='stretch',
                 key="btn_lancer_analyse",
             )
 
@@ -669,46 +827,70 @@ with tab_analyse:
                 st.success(f"✓ Analysé — Score : {offre_active.score}/100")
 
         if btn_analyser:
-            # Lancement du pipeline Extract → Score
-            barre_analyse = st.progress(0, "Initialisation de Gemini...")
-            try:
-                barre_analyse.progress(15, "Lecture des faits CV...")
-                texte_cv_brut = cv_donnees.resume_brut
-                description_offre = offre_active.description
+            # Vérification des clés IA disponibles
+            if not groq_key and not gemini_key:
+                st.error(
+                    "🔑 **Aucune clé IA configurée** — Ajoutez votre clé Groq (recommandé) "
+                    "ou Gemini dans la sidebar avant de lancer l'analyse.",
+                    icon="⚠️"
+                )
+            else:
+                # Lancement du pipeline Extract → Score
+                provider_label = "Groq" if groq_key else "Gemini"
+                barre_analyse = st.progress(0, f"Initialisation via {provider_label}...")
+                try:
+                    barre_analyse.progress(15, "Lecture des faits CV...")
+                    texte_cv_brut = cv_donnees.resume_brut
+                    description_offre = offre_active.description
 
-                # Si la description est trop courte et qu'une URL existe, on scrape
-                if len(description_offre) < 300 and offre_active.url:
-                    barre_analyse.progress(30, "Scraping de l'offre complète...")
-                    description_offre = scraper_sync(offre_active.url) or description_offre
+                    # Si la description est trop courte et qu'une URL existe, on scrape
+                    if len(description_offre) < 300 and offre_active.url:
+                        barre_analyse.progress(30, "Scraping de l'offre complète...")
+                        description_offre = scraper_sync(offre_active.url) or description_offre
 
-                barre_analyse.progress(50, "Calcul du score IA (Gemini)...")
-                resultat = calculate_match(texte_cv_brut, description_offre, gemini_key)
+                    barre_analyse.progress(50, f"Calcul du score via {provider_label}...")
+                    resultat = calculate_match(
+                        texte_cv_brut, description_offre,
+                        api_key=gemini_key, groq_key=groq_key
+                    )
 
-                barre_analyse.progress(85, "Enregistrement des résultats...")
+                    barre_analyse.progress(85, "Enregistrement des résultats...")
 
-                # Mise à jour de l'offre dans la session
-                offre_active.score = resultat["score"]
-                offre_active.gaps  = resultat["gaps"]
-                offre_active.statut = "analysé"
+                    # Mise à jour de l'offre dans la session
+                    offre_active.score = resultat["score"]
+                    offre_active.gaps  = resultat["gaps"]
+                    offre_active.statut = "analysé"
 
-                # Mise à jour dans la liste complète
-                toutes_offres = SessionManager.get_offres()
-                for i, o in enumerate(toutes_offres):
-                    if o.url == offre_active.url:
-                        toutes_offres[i] = offre_active
-                        break
-                SessionManager.set_offres(toutes_offres)
-                SessionManager.set_offre_active(offre_active)
+                    # Mise à jour dans la liste complète
+                    toutes_offres = SessionManager.get_offres()
+                    for i, o in enumerate(toutes_offres):
+                        if o.url == offre_active.url:
+                            toutes_offres[i] = offre_active
+                            break
+                    SessionManager.set_offres(toutes_offres)
+                    SessionManager.set_offre_active(offre_active)
 
-                # Sauvegarde en session pour l'onglet génération
-                st.session_state["_derniere_analyse"] = resultat
+                    # Sauvegarde en session pour l'onglet génération
+                    st.session_state["_derniere_analyse"] = resultat
 
-                barre_analyse.progress(100, "Analyse terminée !")
-                st.rerun()
+                    barre_analyse.progress(100, "Analyse terminée !")
+                    st.rerun()
 
-            except Exception as e:
-                barre_analyse.empty()
-                st.error(f"Erreur lors de l'analyse : {e}", icon="❌")
+                except Exception as e:
+                    barre_analyse.empty()
+                    msg = str(e)
+                    if "429" in msg or "quota" in msg.lower() or "exhausted" in msg.lower():
+                        st.error(
+                            "🚫 **Quota IA épuisé (429)** — "
+                            f"Votre clé {provider_label} a atteint sa limite.\n\n"
+                            "**Solutions :** \n"
+                            "- ⚡ Configurez une clé **Groq** (14 400 req/jour gratuit) dans la sidebar\n"
+                            "- ⏰ Attendez quelques minutes et réessayez\n"
+                            "- 🔑 Créez une nouvelle clé API sur [aistudio.google.com](https://aistudio.google.com)",
+                            icon="🚫"
+                        )
+                    else:
+                        st.error(f"Erreur lors de l'analyse : {e}", icon="❌")
 
         # --- Affichage des résultats (si déjà analysé) ---
         if offre_active.score is not None:
@@ -771,19 +953,42 @@ with tab_analyse:
                     st.success("Aucun gap majeur détecté !")
 
             # Recommandation IA
-            if analyse.get("recommandation"):
-                st.markdown("### 💡 Recommandation IA")
-                st.markdown(f"""
-                <div class="afrit-card" style="border-left:4px solid #3B82F6;">
-                    <p style="color:#CBD5E1; margin:0; font-style:italic;">
-                    💡 {analyse['recommandation']}
-                    </p>
-                </div>
-                """, unsafe_allow_html=True)
+            reco = analyse.get("recommandation", "")
+            if reco:
+                # Détection si la recommandation contient une erreur API plutôt qu'un conseil
+                est_erreur = any(mot in reco for mot in ["429", "quota", "RESOURCE_EXHAUSTED", "error", "Error"])
+                if est_erreur:
+                    st.warning(
+                        "⚠️ **Analyse incomplète** — L'IA n'a pas pu générer de recommandation (limite API).\n\n"
+                        "Configurez une clé **Groq** dans la sidebar et relancez l'analyse.",
+                        icon="🔑"
+                    )
+                else:
+                    st.markdown("### 💡 Recommandation IA")
+                    st.markdown(f"""
+                    <div class="afrit-card" style="border-left:4px solid #3B82F6;">
+                        <p style="color:#CBD5E1; margin:0; font-style:italic;">
+                        💡 {reco}
+                        </p>
+                    </div>
+                    """, unsafe_allow_html=True)
+            # Bouton Postuler direct
+            if offre_active.url:
+                st.markdown("### 🚀 Postuler")
+                col_post1, col_post2 = st.columns([3, 1])
+                with col_post1:
+                    st.link_button(
+                        "🚀 Postuler directement sur le site de l'employeur",
+                        offre_active.url,
+                        width="stretch",
+                    )
+                with col_post2:
+                    st.caption(
+                        f"🔗 {offre_active.source}\n"
+                        f"{offre_active.entreprise}"
+                    )
 
 
-# ==============================================================================
-# TAB 3 : GÉNÉRATION — Lettre + CV PDF
 # ==============================================================================
 with tab_generation:
     st.markdown("## ✍️ Génération des Documents")
@@ -791,8 +996,8 @@ with tab_generation:
     offre_active = SessionManager.get_offre_active()
     cv_donnees   = SessionManager.get_cv_donnees()
 
-    if not gemini_key:
-        st.error("⚠️ Clé Gemini requise pour la génération de documents.")
+    if not groq_key and not gemini_key:
+        st.error("⚠️ Configurez au moins une clé API (Groq ou Gemini) dans la sidebar.")
     elif not offre_active or offre_active.score is None:
         st.info("🧠 Analysez d'abord une offre dans l'onglet **Analyse IA** pour générer les documents.")
     elif not cv_donnees:
@@ -824,14 +1029,14 @@ with tab_generation:
         btn_generer = st.button(
             "✨ Générer Lettre + CV adaptés",
             type="primary",
-            use_container_width=True,
+            width='stretch',
             key="btn_generer_docs",
         )
 
         if btn_generer:
             barre_gen = st.progress(0, "Initialisation de la génération...")
             try:
-                cerveau = GeminiBrain(api_key=gemini_key)
+                cerveau = GeminiBrain(api_key=gemini_key, groq_key=groq_key)
 
                 barre_gen.progress(15, "Chargement des faits CV...")
                 from core.brain import FactListCV
@@ -842,7 +1047,8 @@ with tab_generation:
                     langues=cv_donnees.langues,
                 )
 
-                barre_gen.progress(35, "Réécriture par Gemini (pipeline anti-hallucination)...")
+                provider_nom = "Groq (llama-3.3-70b)" if groq_key else "Gemini"
+                barre_gen.progress(35, f"Réécriture par {provider_nom} (pipeline anti-hallucination)...")
                 resultat_rewrite = cerveau.reecrire_documents(
                     fact_list=fact_list,
                     texte_offre=offre_active.description,
@@ -866,7 +1072,7 @@ with tab_generation:
                 barre_gen.progress(85, "Génération du PDF CV adapté...")
                 # Génération PDF CV adapté
                 pdf_cv = generer_cv_pdf(
-                    donnees_cv=fact_list.dict(),
+                    donnees_cv=fact_list.model_dump(),  # Pydantic v2 : model_dump() au lieu de dict()
                     texte_adapte=resultat_rewrite.cv_adapte,
                     nom_candidat=nom_candidat or "Candidat",
                     email=email_cand or "email@exemple.fr",
@@ -920,7 +1126,7 @@ with tab_generation:
                         data=pdf_lettre,
                         file_name=f"lettre_{nom_poste_gen.replace(' ', '_')}.pdf",
                         mime="application/pdf",
-                        use_container_width=True,
+                        width="stretch",
                         key="dl_lettre",
                     )
 
@@ -940,8 +1146,14 @@ with tab_generation:
                         data=pdf_cv,
                         file_name=f"cv_adapte_{nom_poste_gen.replace(' ', '_')}.pdf",
                         mime="application/pdf",
-                        use_container_width=True,
+                        width="stretch",
                         key="dl_cv",
+                    )
+                else:
+                    st.warning(
+                        "⚠️ CV PDF non généré — vérifiez les logs. "
+                        "Réessayez la génération.",
+                        icon="📥"
                     )
 
 
@@ -977,7 +1189,7 @@ with tab_suivi:
         with col_suivi2:
             btn_sheets = st.button(
                 "📋 Enregistrer dans Sheets",
-                use_container_width=True,
+                width='stretch',
                 type="primary",
                 key="btn_save_sheets",
                 disabled=not sheets_id,
@@ -1030,10 +1242,11 @@ with tab_suivi:
             )
 
         with col_gmail2:
-            joindre_pdf = st.checkbox("Joindre la lettre en PDF", value=True, key="joindre_pdf")
+            joindre_pdf = st.checkbox("Joindre la lettre PDF", value=True, key="joindre_pdf")
+            joindre_cv  = st.checkbox("Joindre le CV PDF",    value=True, key="joindre_cv")
             btn_gmail = st.button(
                 "✉️ Créer le Brouillon Gmail",
-                use_container_width=True,
+                width='stretch',
                 type="primary",
                 key="btn_create_draft",
                 disabled=not email_destinataire,
@@ -1054,18 +1267,45 @@ with tab_suivi:
                     </body></html>
                     """
 
-                    pdf_pj = st.session_state.get("_pdf_lettre") if joindre_pdf else None
+                    # Construction de la liste des pièces jointes
+                    pieces_jointes = []
+
+                    if joindre_pdf:
+                        pdf_lettre = st.session_state.get("_pdf_lettre")
+                        if pdf_lettre:
+                            nom_lettre = f"lettre_{(offre_active.titre if offre_active else 'candidature').replace(' ', '_')}.pdf"
+                            pieces_jointes.append((pdf_lettre, nom_lettre))
+                        else:
+                            st.warning("⚠️ Lettre PDF non trouvée — générez-la d'abord dans l'onglet Génération.")
+
+                    if joindre_cv:
+                        # Priorité 1 : CV adapté généré
+                        pdf_cv = st.session_state.get("_pdf_cv")
+                        # Priorité 2 : CV original uploadé
+                        if not pdf_cv:
+                            cv_donnees_pj = SessionManager.get_cv_donnees()
+                            if cv_donnees_pj and cv_donnees_pj.fichier_bytes:
+                                pdf_cv = cv_donnees_pj.fichier_bytes
+                        if pdf_cv:
+                            nom_cv = f"CV_{(nom_candidat or 'candidat').replace(' ', '_')}.pdf"
+                            pieces_jointes.append((pdf_cv, nom_cv))
+                        else:
+                            st.warning("⚠️ CV PDF non trouvé — uploadez votre CV dans la sidebar.")
 
                     draft_id = google_svc.creer_brouillon(
                         destinataire=email_destinataire,
                         sujet=sujet_mail,
                         corps_html=corps_html,
-                        pdf_bytes=pdf_pj,
-                        nom_pdf=f"lettre_{(offre_active.titre if offre_active else 'candidature').replace(' ', '_')}.pdf",
+                        pieces_jointes=pieces_jointes if pieces_jointes else None,
                     )
 
                     if draft_id:
-                        st.success(f"✅ Brouillon Gmail créé ! Retrouvez-le dans vos brouillons.", icon="✉️")
+                        nb_pj = len(pieces_jointes)
+                        st.success(
+                            f"✅ Brouillon Gmail créé avec {nb_pj} pièce(s) jointe(s) ! "
+                            "Retrouvez-le dans vos brouillons.",
+                            icon="✉️"
+                        )
                         st.info("💡 Ouvrez Gmail, vérifiez votre brouillon, personnalisez si besoin, puis envoyez.")
                     else:
                         st.error("Erreur lors de la création du brouillon.")
@@ -1095,7 +1335,7 @@ with tab_suivi:
         df = pd.DataFrame(data_tableau)
         st.dataframe(
             df,
-            use_container_width=True,
+            width='stretch',
             hide_index=True,
             column_config={
                 "Score IA": st.column_config.TextColumn("Score IA 🎯"),
@@ -1458,3 +1698,4 @@ st.markdown("""
     Code : Python 3.12 + Streamlit
 </div>
 """, unsafe_allow_html=True)
+

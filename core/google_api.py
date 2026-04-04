@@ -45,10 +45,11 @@ except ImportError:
 # ==============================================================================
 
 # Périmètres d'autorisation demandés à l'utilisateur
+# IMPORTANT : ne pas ajouter d'autres scopes sans régénérer le refresh_token
 SCOPES_GOOGLE = [
     "https://www.googleapis.com/auth/spreadsheets",   # Lecture/écriture Sheets
-    "https://www.googleapis.com/auth/gmail.compose",  # Création de brouillons
-    "https://www.googleapis.com/auth/gmail.readonly",  # Lecture (pour vérification)
+    "https://www.googleapis.com/auth/gmail.compose",  # Création de brouillons uniquement
+    # NOTE : gmail.readonly supprimé — incompatible avec gmail.compose (invalid_scope)
 ]
 
 # Nom de la feuille de suivi dans Google Sheets
@@ -142,7 +143,9 @@ class GoogleService:
 
     def initialiser_feuille(self, spreadsheet_id: str) -> bool:
         """
-        Initialise la feuille de suivi avec les en-têtes si elle est vide.
+        Initialise la feuille de suivi dans le Google Sheets.
+        Crée automatiquement l'onglet "Suivi Candidatures" s'il n'existe pas,
+        puis insère les en-têtes si la feuille est vide.
 
         Args:
             spreadsheet_id: ID du Google Sheets (depuis l'URL)
@@ -155,18 +158,54 @@ class GoogleService:
             return False
 
         try:
-            # Vérification si la feuille existe déjà avec des données
+            # Étape 1 : Récupération des onglets existants du classeur
+            classeur = (
+                self._service_sheets.spreadsheets()
+                .get(spreadsheetId=spreadsheet_id)
+                .execute()
+            )
+            onglets_existants = [
+                s["properties"]["title"]
+                for s in classeur.get("sheets", [])
+            ]
+            logger.info(f"Onglets trouvés dans le Sheets : {onglets_existants}")
+
+            # Étape 2 : Création de l'onglet si absent
+            if NOM_FEUILLE_SUIVI not in onglets_existants:
+                logger.info(f"Onglet '{NOM_FEUILLE_SUIVI}' absent — création en cours...")
+                self._service_sheets.spreadsheets().batchUpdate(
+                    spreadsheetId=spreadsheet_id,
+                    body={
+                        "requests": [{
+                            "addSheet": {
+                                "properties": {
+                                    "title": NOM_FEUILLE_SUIVI,
+                                    "gridProperties": {"rowCount": 1000, "columnCount": 10},
+                                }
+                            }
+                        }]
+                    },
+                ).execute()
+                logger.success(f"Onglet '{NOM_FEUILLE_SUIVI}' créé.")
+
+            # Étape 3 : Ajout des en-têtes si la feuille est vide
+            # NOTE : on entoure le nom de l'onglet de guillemets simples
+            # car il contient un espace ('Suivi Candidatures')
+            range_a1 = f"'{NOM_FEUILLE_SUIVI}'!A1:A1"
+            range_headers = f"'{NOM_FEUILLE_SUIVI}'!A1"
             resultat = (
                 self._service_sheets.spreadsheets().values()
-                .get(spreadsheetId=spreadsheet_id, range=f"{NOM_FEUILLE_SUIVI}!A1:A1")
+                .get(
+                    spreadsheetId=spreadsheet_id,
+                    range=range_a1,
+                )
                 .execute()
             )
 
-            # Si la feuille est vide, insertion des en-têtes
             if not resultat.get("values"):
                 self._service_sheets.spreadsheets().values().update(
                     spreadsheetId=spreadsheet_id,
-                    range=f"{NOM_FEUILLE_SUIVI}!A1",
+                    range=range_headers,
                     valueInputOption="RAW",
                     body={"values": [EN_TETES_SHEET]},
                 ).execute()
@@ -176,7 +215,19 @@ class GoogleService:
 
         except HttpError as e:
             logger.error(f"Erreur Google Sheets (initialisation) : {e}")
+            # Message d'aide selon le code d'erreur
+            if "404" in str(e):
+                logger.error(
+                    "Sheets 404 : Vérifiez que l'ID du Sheets est correct "
+                    "et que le compte Google a accès au document."
+                )
+            elif "403" in str(e):
+                logger.error(
+                    "Sheets 403 : Le compte Google n'a pas les droits d'écriture "
+                    "sur ce Sheets. Partagez le document en modification."
+                )
             return False
+
 
     def enregistrer_candidature(
         self,
@@ -228,7 +279,7 @@ class GoogleService:
         try:
             self._service_sheets.spreadsheets().values().append(
                 spreadsheetId=spreadsheet_id,
-                range=f"{NOM_FEUILLE_SUIVI}!A:I",
+                range=f"'{NOM_FEUILLE_SUIVI}'!A:I",  # Guillemets simples pour espace
                 valueInputOption="RAW",
                 insertDataOption="INSERT_ROWS",
                 body={"values": [nouvelle_ligne]},
@@ -250,6 +301,8 @@ class GoogleService:
         destinataire: str,
         sujet: str,
         corps_html: str,
+        pieces_jointes: Optional[list[tuple[bytes, str]]] = None,
+        # Alias de compatibilité pour l'ancien paramètre pdf_bytes/nom_pdf
         pdf_bytes: Optional[bytes] = None,
         nom_pdf: str = "lettre_motivation.pdf",
     ) -> Optional[str]:
@@ -257,11 +310,12 @@ class GoogleService:
         Crée un brouillon Gmail avec la lettre de motivation.
 
         Args:
-            destinataire: Adresse email de l'entreprise/recruteur
-            sujet: Objet du mail (ex: "Candidature — Développeur Python @ Entreprise X")
-            corps_html: Corps du mail en HTML (lettre de motivation formatée)
-            pdf_bytes: Optionnel — PDF de la lettre en pièce jointe
-            nom_pdf: Nom du fichier PDF joint
+            destinataire:    Adresse email de l'entreprise/recruteur
+            sujet:           Objet du mail
+            corps_html:      Corps du mail en HTML
+            pieces_jointes:  Liste de tuples (bytes_pdf, nom_fichier) — plusieurs PJ possibles
+            pdf_bytes:       [compat] PDF unique en bytes (ignoré si pieces_jointes fourni)
+            nom_pdf:         [compat] Nom du fichier PDF unique
 
         Returns:
             str: ID du brouillon créé, ou None si échec
@@ -281,11 +335,20 @@ class GoogleService:
             corps.attach(MIMEText(corps_html, "html", "utf-8"))
             message.attach(corps)
 
-            # Ajout du PDF en pièce jointe si fourni
-            if pdf_bytes:
-                pj = MIMEApplication(pdf_bytes, Name=nom_pdf)
-                pj["Content-Disposition"] = f'attachment; filename="{nom_pdf}"'
+            # Normalisation des pièces jointes
+            # Priorité : pieces_jointes[] > pdf_bytes (compat)
+            pjs: list[tuple[bytes, str]] = []
+            if pieces_jointes:
+                pjs = [(b, n) for b, n in pieces_jointes if b]
+            elif pdf_bytes:
+                pjs = [(pdf_bytes, nom_pdf)]
+
+            # Ajout de chaque pièce jointe
+            for pj_bytes, pj_nom in pjs:
+                pj = MIMEApplication(pj_bytes, Name=pj_nom)
+                pj["Content-Disposition"] = f'attachment; filename="{pj_nom}"'
                 message.attach(pj)
+                logger.debug(f"Pièce jointe ajoutée : {pj_nom} ({len(pj_bytes):,} octets)")
 
             # Encodage Base64 URL-safe pour l'API Gmail
             message_encode = base64.urlsafe_b64encode(
@@ -300,7 +363,9 @@ class GoogleService:
             )
 
             draft_id = brouillon.get("id", "")
-            logger.success(f"Brouillon Gmail créé — ID : {draft_id}")
+            logger.success(
+                f"Brouillon Gmail créé — ID : {draft_id} — {len(pjs)} PJ(s)"
+            )
             return draft_id
 
         except HttpError as e:
