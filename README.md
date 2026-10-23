@@ -1,4 +1,4 @@
-# 🚀 Auto-Afrit
+# 🚀 Candi-Pilot
 
 > **Automatisation intelligente de la recherche d'emploi — BTS SIO SLAM 2026**
 
