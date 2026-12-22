@@ -2,7 +2,7 @@
 
 > **Automatisation intelligente de la recherche d'emploi — BTS SIO SLAM 2026**
 
-Auto-afrit scanne les offres d'emploi (France Travail, Adzuna, LinkedIn), analyse votre compatibilité avec votre CV via l'IA (Groq/Gemini), génère une lettre de motivation et un CV adaptés, puis synchronise tout dans Google Sheets et Gmail — en quelques clics.
+Candi-Pilot scanne les offres d'emploi (France Travail, Adzuna, LinkedIn), analyse votre compatibilité avec votre CV via l'IA (Groq/Gemini), génère une lettre de motivation et un CV adaptés, puis synchronise tout dans Google Sheets et Gmail — en quelques clics.
 
 ---
 
@@ -26,8 +26,8 @@ Auto-afrit scanne les offres d'emploi (France Travail, Adzuna, LinkedIn), analys
 
 ### 1. Cloner le projet
 ```bash
-git clone https://github.com/VOTRE_USERNAME/auto-afrit.git
-cd auto-afrit
+git clone https://github.com/aminuw/Candi-Pilot.git
+cd Candi-Pilot
 ```
 
 ### 2. Installer les dépendances
@@ -106,7 +106,7 @@ Permet d'enregistrer vos candidatures dans un tableur et de créer des brouillon
 
 #### Étape 1 — Créer un projet Google Cloud
 1. Allez sur → **https://console.cloud.google.com/**
-2. **Nouveau projet** > donnez-lui un nom (ex: `auto-afrit`)
+2. **Nouveau projet** > donnez-lui un nom (ex: `Candi-Pilot`)
 3. **APIs & Services** > **Bibliothèque** > Activez :
    - `Gmail API`
    - `Google Sheets API`
@@ -115,7 +115,7 @@ Permet d'enregistrer vos candidatures dans un tableur et de créer des brouillon
 1. **APIs & Services** > **Identifiants** > **Créer des identifiants** > **ID client OAuth**
 2. Type : **Application de bureau** *(Desktop app)*
 3. Téléchargez le fichier JSON > renommez-le **`credentials.json`**
-4. Placez-le à la racine du projet (`auto-afrit/credentials.json`)
+4. Placez-le à la racine du projet (`Candi-Pilot/credentials.json`)
 
 #### Étape 3 — Générer le refresh_token
 ```bash
@@ -137,7 +137,7 @@ refresh_token = "..."
 ## 📁 Structure du projet
 
 ```
-auto-afrit/
+Candi-Pilot/
 ├── app.py                          # Point d'entrée Streamlit
 ├── requirements.txt                # Dépendances Python
 ├── generer_token.py                # Utilitaire OAuth2 Google
